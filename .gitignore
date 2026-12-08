@@ -11,3 +11,7 @@ coverage/
 # Editor and OS files
 .idea/
 .DS_Store
+
+adblker-firebase-adminsdk-fbsvc-532a8ee3a1.json
+run.sh
+/fbsk.json
