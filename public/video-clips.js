@@ -102,7 +102,7 @@ async function hlsController(video, report, start) {
             hls.loadSource(manifest);
             hls.attachMedia(video);
         }, failure.signal);
-        return nativeController(video, report);
+        return { ...nativeController(video, report), destroy: () => hls.destroy() };
     } catch (error) {
         hls.destroy();
         throw error;

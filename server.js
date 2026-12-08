@@ -1,4 +1,5 @@
 import express from 'express';
+import { once } from 'node:events';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { Readable } from 'node:stream';
@@ -7,6 +8,9 @@ import { fileURLToPath } from 'node:url';
 import { db } from './lib/firebase.js';
 import { FieldValue } from 'firebase-admin/firestore';
 import { exportJson, exportUser, exportVisit } from './lib/export.js';
+import { capturePage, capturePages, captureSnapshots, openPreviewBrowser, previewDevice } from './lib/preview.js';
+import { readPreviewState, savePreviewState } from './lib/preview-state.js';
+import { decodeSnapshot, visitSnapshots } from './lib/snapshots.js';
 import { formatTimecode, joinVideoTimeline, webUrl } from './lib/video.js';
 import {
     decodeChunk,
@@ -32,6 +36,8 @@ app.locals.formatSeconds = formatSeconds;
 app.locals.formatTimecode = formatTimecode;
 
 const NAME_LIMIT = 100;
+let activePreviews = 0;
+let previewSetup;
 
 function jsonDownload(res, filename) {
     res.attachment(filename + '.json').type('application/json');
@@ -207,7 +213,11 @@ app.get('/users/:userId/visits/:visitId', async (req, res, next) => {
             });
 
         const totalEvents = chunks.reduce((sum, c) => sum + c.events.length, 0);
-        const eventTypes = [...new Set(chunks.flatMap((c) => c.events.map((e) => e.type)))];
+        const events = chunks.flatMap(chunk => chunk.events);
+        const eventTypes = [...new Set(events.map(event => event.type))];
+        const initialPixelRatio = events.find(event => event.type === 'viewport')?.payload[2];
+        const recordedTouch = events.some(event =>
+            (event.type === 'pointer' || event.type === 'click') && event.payload[2] === 'touch');
         const summaries = Array.isArray(data.videoSummaries) ? data.videoSummaries.filter(Boolean) : [];
         const { videos, timeline } = joinVideoTimeline(summaries, chunks, data.url);
         const name = userSnap.data()?.name;
@@ -226,6 +236,9 @@ app.get('/users/:userId/visits/:visitId', async (req, res, next) => {
                 mode: getBrowsingMode(data.privateBrowsing),
                 viewport: data.viewport || null,
                 userAgent: data.userAgent || '',
+                initialPixelRatio,
+                recordedTouch,
+                recordViewportSnapshots: data.recordViewportSnapshots === true,
                 replayLastChunk: data.replayLastChunk || null,
                 videos,
             },
@@ -236,6 +249,169 @@ app.get('/users/:userId/visits/:visitId', async (req, res, next) => {
     } catch (err) {
         next(err);
     }
+});
+
+const previewJson = express.json({ limit: '16kb' });
+
+async function previewVisit(req, res, next) {
+    const { userId, visitId } = req.params;
+    const address = req.socket.remoteAddress;
+    const local = ['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(address);
+    const origin = webUrl(req.get('Origin'));
+    if (!local || !origin || !['localhost', '127.0.0.1', '[::1]'].includes(origin.hostname) ||
+        origin.origin !== req.protocol + '://' + req.get('Host')) {
+        return res.status(403).json({ error: 'Page capture is available in the local viewer.' });
+    }
+    if (userId.includes('/') || visitId.includes('/')) return res.sendStatus(400);
+
+    const visit = await db.collection('users').doc(userId).collection('visits').doc(visitId).get();
+    if (!visit.exists) return res.sendStatus(404);
+    res.locals.previewVisit = visit;
+    next();
+}
+
+function previewScene({ width, height, url, pixelRatio } = {}) {
+    if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+        width > 4096 || height > 4096 || width * height > 12000000) return null;
+    const target = webUrl(url);
+    if (!target || target.port) return null;
+    const ratio = typeof pixelRatio === 'number' && pixelRatio >= .25 && pixelRatio <= 8 ? pixelRatio : undefined;
+    return { target, viewport: { width, height }, pixelRatio: ratio };
+}
+
+function previewAccess(req, res, next) {
+    const scene = previewScene(req.body);
+    if (!scene) return res.sendStatus(400);
+    const visit = res.locals.previewVisit;
+    if (scene.target.origin !== webUrl(visit.get('url'))?.origin) return res.sendStatus(403);
+    const device = previewDevice(visit.get('userAgent'), scene.pixelRatio, req.body.touch, visit.get('viewport') || scene.viewport);
+    res.locals.preview = { userId: req.params.userId, ...scene, device };
+    next();
+}
+
+app.post('/api/users/:userId/visits/:visitId/preview', previewJson, previewVisit, previewAccess, async (_req, res) => {
+    const { userId, target, viewport, device } = res.locals.preview;
+    if (activePreviews >= 2) return res.status(503).json({ error: 'The page renderer is busy. Try again shortly.' });
+
+    const cancel = new AbortController();
+    res.once('close', () => cancel.abort());
+    activePreviews++;
+    try {
+        const state = await readPreviewState(userId, target.origin);
+        const image = await capturePage(target, viewport, cancel.signal, state, device);
+        res.set('Cache-Control', 'no-store').type('jpeg').send(image);
+    } catch (error) {
+        if (!res.destroyed) {
+            const message = error.message.includes("Executable doesn't exist")
+                ? 'Install the replay browser with npx playwright install chromium.'
+                : 'The page could not be opened by the replay browser.';
+            res.status(502).json({ error: message });
+        }
+    } finally {
+        activePreviews--;
+    }
+});
+
+app.post('/api/users/:userId/visits/:visitId/preview/batch', express.json({ limit: '512kb' }), previewVisit, async (req, res) => {
+    const requested = req.body?.scenes;
+    if (!Array.isArray(requested) || !requested.length) return res.sendStatus(400);
+    const visit = res.locals.previewVisit;
+    const origin = webUrl(visit.get('url'))?.origin;
+    const scenes = requested.map(scene => scene && previewScene(scene));
+    if (scenes.some(scene => !scene)) return res.sendStatus(400);
+    if (scenes.some(scene => scene.target.origin !== origin)) return res.sendStatus(403);
+    return streamPreviews(res, async function* (signal) {
+        const state = await readPreviewState(req.params.userId, origin);
+        const { viewport, pixelRatio } = scenes[0];
+        const device = previewDevice(visit.get('userAgent'), pixelRatio, req.body.touch, visit.get('viewport') || viewport);
+        yield* capturePages(scenes, signal, state, device);
+    });
+});
+
+app.post('/api/users/:userId/visits/:visitId/preview/snapshots', previewVisit, (_req, res) => {
+    return streamPreviews(res, async function* (signal) {
+        const snapshots = await visitSnapshots(res.locals.previewVisit);
+        signal.throwIfAborted();
+        yield* captureSnapshots(snapshots.map(decodeSnapshot).filter(Boolean), signal);
+    });
+});
+
+async function streamPreviews(res, frames) {
+    if (activePreviews >= 2) return res.status(503).json({ error: 'The page renderer is busy. Try again shortly.' });
+
+    const cancel = new AbortController();
+    res.once('close', () => cancel.abort());
+    activePreviews++;
+    try {
+        res.set('Cache-Control', 'no-store').type('application/x-ndjson');
+        for await (const result of frames(cancel.signal)) {
+            if (!res.write(JSON.stringify(result) + '\n')) await once(res, 'drain', { signal: cancel.signal });
+        }
+        res.end();
+    } catch (error) {
+        if (res.destroyed) return;
+        if (res.headersSent) {
+            res.end();
+        } else {
+            const message = error.message.includes("Executable doesn't exist")
+                ? 'Install the replay browser with npx playwright install chromium.'
+                : 'The page previews could not be prepared.';
+            res.status(502).json({ error: message });
+        }
+    } finally {
+        activePreviews--;
+    }
+}
+
+async function closePreviewSetup(setup) {
+    if (previewSetup !== setup) return;
+    clearTimeout(setup.expires);
+    previewSetup = undefined;
+    await setup.session?.close();
+}
+
+app.post('/api/users/:userId/visits/:visitId/preview/session', previewJson, previewVisit, previewAccess, async (req, res) => {
+    const { userId, target, viewport, device } = res.locals.preview;
+    const { action } = req.body;
+    if (action === 'open') {
+        if (previewSetup) return res.status(409).json({ error: 'A preview window is already open.' });
+        const setup = { userId, origin: target.origin };
+        previewSetup = setup;
+        try {
+            const storageState = await readPreviewState(userId, target.origin);
+            setup.session = await openPreviewBrowser(target, viewport, { interactive: true, storageState, device });
+            const expire = () => { void closePreviewSetup(setup).catch(console.error); };
+            setup.expires = setTimeout(expire, 5 * 60 * 1000).unref();
+            setup.session.page.once('close', expire);
+            return res.json({ open: true });
+        } catch (error) {
+            await closePreviewSetup(setup);
+            const message = error.message.includes("Executable doesn't exist")
+                ? 'Install the preview window with npx playwright install chromium.'
+                : 'The preview window could not open. Try again.';
+            return res.status(502).json({ error: message });
+        }
+    }
+
+    if (action !== 'save' && action !== 'cancel') return res.sendStatus(400);
+    const setup = previewSetup;
+    if (!setup?.session || setup.userId !== userId || setup.origin !== target.origin) {
+        return res.status(409).json({ error: 'Open the preview window again.', open: false });
+    }
+    if (setup.saving) return res.status(409).json({ error: 'The preview session is being saved.' });
+    if (action === 'save') {
+        if (webUrl(setup.session.page.url())?.origin !== target.origin) {
+            return res.status(409).json({ error: 'Return to the recorded site in the preview window before saving.' });
+        }
+        setup.saving = true;
+        try {
+            await savePreviewState(userId, target, await setup.session.context.storageState());
+        } finally {
+            setup.saving = false;
+        }
+    }
+    await closePreviewSetup(setup);
+    res.json({ open: false });
 });
 
 // Optional JSON endpoint for raw decoded chunks

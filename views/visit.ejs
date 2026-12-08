@@ -7,6 +7,10 @@
     <link rel="stylesheet" href="/assets/styles.css">
     <script src="/assets/visit.js" defer></script>
     <% if (visit.videos.some(video => video.source)) { %><script src="/assets/video-clips.js" defer></script><% } %>
+    <% if (totalEvents || visit.recordViewportSnapshots) { %>
+        <script src="/assets/replay-video.js" defer></script>
+        <script src="/assets/replay.js" defer></script>
+    <% } %>
 </head>
 <body>
 <header class="detail-bar">
@@ -40,6 +44,51 @@
             <div class="user-agent"><dt>User agent</dt><dd><%= visit.userAgent || '—' %></dd></div>
         </dl>
     </section>
+
+    <% if (totalEvents || visit.recordViewportSnapshots) { %>
+        <section class="panel replay-section" aria-labelledby="replay-title" id="session-replay"
+            data-visit-id="<%= visit.id %>"
+            data-url="<%= visit.safeUrl %>"
+            data-width="<%= visit.viewport?.width || '' %>" data-height="<%= visit.viewport?.height || '' %>"
+            data-pixel-ratio="<%= visit.initialPixelRatio ?? '' %>" data-touch="<%= visit.recordedTouch %>"
+            data-snapshots="<%= visit.recordViewportSnapshots %>"
+            data-chunks="/api/users/<%= encodeURIComponent(userId) %>/visits/<%= encodeURIComponent(visit.id) %>/chunks"
+            data-preview="/api/users/<%= encodeURIComponent(userId) %>/visits/<%= encodeURIComponent(visit.id) %>/preview">
+            <header class="section-heading"><h2 id="replay-title">Session replay</h2><span class="count" data-replay-size></span></header>
+            <div class="replay-content">
+                <div class="replay-controls">
+                    <button class="button button-primary" type="button" data-replay-play>Play replay</button>
+                    <button class="button button-secondary" type="button" data-replay-restart disabled>Restart</button>
+                    <button class="button button-secondary" type="button" data-replay-export>Export replay video</button>
+                    <button class="button button-secondary" type="button" data-replay-cancel-export hidden>Cancel export</button>
+                    <span class="mono" data-replay-time aria-hidden="true">0:00</span>
+                    <label><input type="checkbox" data-replay-preview <%= visit.safeUrl || visit.recordViewportSnapshots ? 'checked' : 'disabled' %>> Load page preview</label>
+                    <button class="button button-secondary" type="button" data-replay-setup hidden>Set up page preview</button>
+                    <button class="button button-primary" type="button" data-replay-save hidden>Save preview &amp; replay</button>
+                    <button class="button button-secondary" type="button" data-replay-cancel hidden>Cancel setup</button>
+                </div>
+                <p class="video-note" data-replay-status role="status"></p>
+                <p class="video-note" data-replay-setup-status role="status" hidden></p>
+                <p class="video-note" data-replay-export-status role="status" hidden></p>
+                <div class="replay-space" data-replay-space hidden>
+                    <div class="replay-fit" data-replay-fit>
+                        <div class="replay-stage" data-replay-stage>
+                            <div class="replay-page" data-replay-page></div>
+                            <div class="replay-media" data-replay-media hidden></div>
+                            <div class="replay-scroll-track" data-replay-track hidden aria-hidden="true"><span data-replay-thumb></span></div>
+                            <div class="replay-cursor" data-replay-cursor hidden></div>
+                            <div class="replay-click" data-replay-click aria-hidden="true"></div>
+                        </div>
+                    </div>
+                </div>
+                <div class="replay-readout" data-replay-readout hidden>
+                    <span data-replay-scroll></span>
+                    <span data-replay-event></span>
+                    <span data-replay-video></span>
+                </div>
+            </div>
+        </section>
+    <% } %>
 
     <% if (visit.videos.length) { %>
         <section class="panel video-section" aria-labelledby="video-title">
