@@ -1,0 +1,17 @@
+# Dependencies and local output
+node_modules/
+coverage/
+*.log
+
+# Local configuration and Firebase credentials
+.env
+.env.*
+!.env.example
+*-firebase-adminsdk-*.json
+service-account*.json
+firebase-service-account*.json
+/run.sh
+
+# Editor and OS files
+.idea/
+.DS_Store

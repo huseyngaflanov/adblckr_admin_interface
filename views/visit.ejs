@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title><%= visit.title || 'Visit detail' %> · AdBlockr</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+    <script src="/assets/visit.js" defer></script>
+    <% if (visit.videos.some(video => video.source)) { %><script src="/assets/video-clips.js" defer></script><% } %>
+</head>
+<body>
+<header class="detail-bar">
+    <div class="detail-wrap">
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AdBlockr<small>Activity explorer</small></span></a>
+        <a class="button button-secondary" href="<%= backUrl %>">← Back to history</a>
+    </div>
+</header>
+
+<main class="detail-wrap detail-main">
+    <nav class="breadcrumb" aria-label="Breadcrumb"><a href="<%= backUrl %>"><%= userName %></a><span aria-hidden="true">/</span><span>Visit details</span></nav>
+    <header class="page-header detail-title">
+        <div>
+            <h1><%= visit.title || '(Untitled page)' %></h1>
+            <% if (visit.safeUrl) { %>
+                <a class="page-url" href="<%= visit.safeUrl %>" target="_blank" rel="noopener noreferrer"><%= visit.url %> ↗</a>
+            <% } else if (visit.url) { %><p class="page-url"><%= visit.url %></p><% } %>
+        </div>
+        <div class="visit-actions">
+            <span class="badge mode-<%= visit.mode %>"><%= visit.mode %> tab</span>
+            <a class="button button-secondary" href="/users/<%= encodeURIComponent(userId) %>/visits/<%= encodeURIComponent(visit.id) %>/download" download>Download visit</a>
+        </div>
+    </header>
+
+    <section class="panel visit-overview" aria-labelledby="overview-title">
+        <header class="section-heading"><h2 id="overview-title">Visit overview</h2></header>
+        <dl class="metadata">
+            <div><dt>Visited at</dt><dd><%= formatTimestamp(visit.visitedAt) %></dd></div>
+            <div><dt>Initial viewport</dt><dd><%= visit.viewport ? visit.viewport.width + ' × ' + visit.viewport.height + ' px' : '—' %></dd></div>
+            <div><dt>Latest chunk</dt><dd class="mono"><%= visit.replayLastChunk || 'None recorded' %></dd></div>
+            <div class="user-agent"><dt>User agent</dt><dd><%= visit.userAgent || '—' %></dd></div>
+        </dl>
+    </section>
+
+    <% if (visit.videos.length) { %>
+        <section class="panel video-section" aria-labelledby="video-title">
+            <header class="section-heading"><h2 id="video-title">Watched videos</h2></header>
+            <% const secondary = visit.videos.filter(video => video.secondary); %>
+            <div class="video-grid">
+                <% visit.videos.filter(video => !video.secondary).forEach(video => { %>
+                    <%- include('video-card', { video, source: video.source }) %>
+                <% }); %>
+            </div>
+            <% if (secondary.length) { %>
+                <details class="secondary-videos">
+                    <summary>Other recorded videos (<%= secondary.length %>)</summary>
+                    <div class="video-grid">
+                        <% secondary.forEach(video => { %>
+                            <%- include('video-card', { video, source: video.source }) %>
+                        <% }); %>
+                    </div>
+                </details>
+            <% } %>
+        </section>
+    <% } %>
+
+    <section class="panel activity-section" aria-labelledby="activity-title">
+        <header class="section-heading">
+            <div><h2 id="activity-title">Recorded activity</h2><p><%= chunks.length %> chunks · <%= totalEvents %> events</p></div>
+            <a class="button button-secondary" href="/api/users/<%= encodeURIComponent(userId) %>/visits/<%= encodeURIComponent(visit.id) %>/chunks" target="_blank" rel="noopener noreferrer">Raw JSON ↗</a>
+        </header>
+        <% if (!chunks.length) { %>
+            <p class="empty">No activity chunks saved for this visit.</p>
+        <% } else { %>
+            <div class="event-controls">
+                <label class="event-select">Event type
+                    <select id="type-filter">
+                        <option value="all">All event types</option>
+                        <% eventTypes.forEach(type => { %><option value="<%= type %>"><%= type %></option><% }); %>
+                    </select>
+                </label>
+                <label class="checkbox-label"><input type="checkbox" id="hide-pointer"> Hide pointer events</label>
+            </div>
+            <p class="empty" id="no-events" hidden>No events match these filters.</p>
+            <div class="chunks">
+                <% chunks.forEach(chunk => { %>
+                    <div class="chunk">
+                        <div class="chunk-heading"><strong class="mono"><%= chunk.id %></strong><span><%= chunk.startTimeIso %> · <%= chunk.events.length %> events · <%= chunk.encoding %></span></div>
+                        <% if (chunk.error) { %>
+                            <p class="error-banner">Failed to decode chunk: <%= chunk.error %></p>
+                        <% } else { %>
+                            <div class="table-scroll">
+                                <table>
+                                    <thead><tr><th>Offset</th><th>Timestamp (UTC)</th><th>Type</th><th>Decoded event</th></tr></thead>
+                                    <tbody>
+                                        <% chunk.events.forEach(event => { %>
+                                            <tr class="event-row" data-type="<%= event.type %>" <% if (event.video) { %>data-video-id="<%= event.video.videoId %>"<% } %>>
+                                                <td class="mono">+<%= event.offsetMs %>ms</td>
+                                                <td class="mono muted"><%= event.timestampIso.replace('T', ' ').replace('Z', '') %></td>
+                                                <td><span class="type-badge"><%= event.type %></span></td>
+                                                <td>
+                                                    <%= event.summary %>
+                                                    <% if (event.video) { %>
+                                                        <div class="event-video">
+                                                            <a href="#<%= event.video.anchor %>" data-video-link><%= event.video.title %></a>
+                                                            <% if (!event.video.source) { %>
+                                                                <span class="muted">Video unavailable</span>
+                                                            <% } else if (event.range) { %>
+                                                                <button type="button" class="clip-time" aria-pressed="false" data-clip-target="<%= event.video.anchor %>" data-start="<%= event.range.start %>" data-end="<%= event.range.end %>">Play <%= formatTimecode(event.range.start) %> – <%= formatTimecode(event.range.end) %></button>
+                                                            <% } %>
+                                                        </div>
+                                                    <% } %>
+                                                </td>
+                                            </tr>
+                                        <% }); %>
+                                    </tbody>
+                                </table>
+                            </div>
+                        <% } %>
+                    </div>
+                <% }); %>
+            </div>
+        <% } %>
+    </section>
+</main>
+</body>
+</html>

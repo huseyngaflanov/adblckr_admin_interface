@@ -1,0 +1,32 @@
+<article class="clip-video" id="<%= video.anchor %>" tabindex="-1" aria-labelledby="<%= video.anchor %>-title" data-video-id="<%= video.videoId %>" data-provider="<%= source?.type || '' %>">
+    <h3 id="<%= video.anchor %>-title"><%= video.title %></h3>
+    <% if (source?.type === 'native') { %>
+        <video class="clip-player" controls playsinline preload="none" src="<%= source.url %>" aria-label="<%= video.title %>"></video>
+    <% } else if (source?.type === 'hls') { %>
+        <video class="clip-player" controls playsinline preload="none" data-manifest="<%= source.url %>" aria-label="<%= video.title %>"></video>
+    <% } else { %>
+        <p class="video-note">Video unavailable. No playable source was saved.</p>
+    <% } %>
+    <% if (video.timecodes.length) { %>
+        <div class="clip-times" aria-label="Recorded timecodes">
+            <% video.timecodes.forEach(({ start, end, type, rewatched }) => {
+                const seek = type === 'videoSeek';
+                const label = seek
+                    ? 'Seek ' + formatTimecode(start) + ' → ' + formatTimecode(end)
+                    : formatTimecode(start) + ' – ' + formatTimecode(end);
+            %>
+                <% if (source && !seek) { %>
+                    <button type="button" class="clip-time<%= rewatched ? ' clip-time-rewatched' : '' %>" aria-pressed="false" data-start="<%= start %>" data-end="<%= end %>"><%= label %><% if (rewatched) { %><span class="sr-only"> (rewatched)</span><% } %></button>
+                <% } else { %>
+                    <span class="clip-time clip-time-static<%= rewatched ? ' clip-time-rewatched' : '' %>"><%= label %><% if (rewatched) { %><span class="sr-only"> (rewatched)</span><% } %></span>
+                <% } %>
+            <% }); %>
+        </div>
+    <% } else { %>
+        <p class="video-note">No timecodes recorded.</p>
+    <% } %>
+    <% if (source?.type === 'hls' && !video.timecodes.some(timecode => timecode.type === 'videoRange')) { %>
+        <div class="clip-times"><button type="button" class="clip-time" aria-pressed="false">Play video</button></div>
+    <% } %>
+    <% if (source) { %><p class="video-note" role="status" hidden></p><% } %>
+</article>

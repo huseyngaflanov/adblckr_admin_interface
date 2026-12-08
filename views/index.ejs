@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Visit history · AdBlockr</title>
+    <link rel="stylesheet" href="/assets/styles.css">
+</head>
+<body>
+<div class="workspace">
+    <aside class="sidebar">
+        <a class="brand" href="/"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>AdBlockr<small>Activity explorer</small></span></a>
+        <div class="sidebar-heading"><h2>Devices</h2><span><%= users.length %></span></div>
+        <nav class="device-list" aria-label="Devices">
+            <% users.forEach(user => { const active = user.id === selectedUserId; %>
+                <div class="device-row <%= active ? 'is-active' : '' %>">
+                    <a class="device <%= active ? 'is-active' : '' %>" href="/?user=<%= encodeURIComponent(user.id) %>" title="<%= user.name || user.id %>" <% if (active) { %>aria-current="page"<% } %>>
+                        <span class="device-icon" aria-hidden="true"></span>
+                        <span class="device-copy"><strong><%= user.name || user.id %></strong><small><%= user.name ? user.id : 'Added ' + formatTimestamp(user.createdAt).slice(0, 10) %></small></span>
+                    </a>
+                    <% if (user.exists !== false) { %>
+                        <a class="download-link" href="/users/<%= encodeURIComponent(user.id) %>/download" download
+                            title="Download device data (JSON)" aria-label="Download data for <%= user.name || user.id %>"><span class="download-icon" aria-hidden="true">↓</span></a>
+                    <% } %>
+                </div>
+            <% }); %>
+            <% if (!users.length) { %><p class="sidebar-empty">No devices yet.</p><% } %>
+        </nav>
+    </aside>
+
+    <main class="main">
+        <div class="content">
+            <% if (selectedUser) { %>
+                <div class="breadcrumb"><span>Devices</span><span aria-hidden="true">/</span><span><%= selectedUser.name || selectedUserId %></span></div>
+                <header class="page-header">
+                    <div><h1>Visit history</h1><p>Browse recorded pages and video activity for this device.</p></div>
+                </header>
+
+                <section class="panel device-profile" aria-label="Selected device">
+                    <div class="profile-line">
+                        <span class="device-icon profile-icon" aria-hidden="true"></span>
+                        <div class="profile-copy">
+                            <span class="label">Selected device</span>
+                            <strong><%= selectedUser.name || selectedUserId %></strong>
+                            <% if (selectedUser.name) { %><span class="muted mono"><%= selectedUserId %></span><% } %>
+                        </div>
+                    </div>
+                    <% if (selectedUser.exists !== false) { %>
+                        <details class="rename" <% if (['invalid', 'failed', 'missing'].includes(nameStatus)) { %>open<% } %>>
+                            <summary class="button button-secondary">Edit name</summary>
+                            <form method="post" action="/users/<%= encodeURIComponent(selectedUserId) %>/name">
+                                <% for (const [key, value] of Object.entries(filters)) { %>
+                                    <input type="hidden" name="<%= key %>" value="<%= value %>">
+                                <% } %>
+                                <label for="device-name">Device name</label>
+                                <div class="rename-fields">
+                                    <input id="device-name" type="text" name="name" maxlength="<%= nameLimit %>" value="<%= selectedUser.name %>" placeholder="<%= selectedUserId %>" aria-describedby="name-help">
+                                    <button class="button button-primary">Save name</button>
+                                </div>
+                                <small id="name-help">Leave blank to display the device ID.</small>
+                            </form>
+                        </details>
+                    <% } %>
+                    <% if (nameStatus === 'saved') { %><p class="profile-status success" role="status">Device name saved.</p><% } %>
+                    <% if (nameStatus === 'invalid') { %><p class="profile-status failure" role="alert">Enter a name on one line, up to <%= nameLimit %> characters.</p><% } %>
+                    <% if (nameStatus === 'missing') { %><p class="profile-status failure" role="alert">This device could no longer be found.</p><% } %>
+                    <% if (nameStatus === 'failed') { %><p class="profile-status failure" role="alert">The name couldn’t be saved. Try again.</p><% } %>
+                </section>
+
+                <section class="panel history" aria-labelledby="history-title">
+                    <header class="section-heading"><h2 id="history-title">Recent visits</h2><span class="count"><%= visits.length %> shown</span></header>
+                    <form class="filters" method="get" action="/">
+                        <input type="hidden" name="user" value="<%= selectedUserId %>">
+                        <label class="search">
+                            <span class="sr-only">Search visits</span><span class="search-icon" aria-hidden="true"></span>
+                            <input type="search" name="q" placeholder="Search page title or URL" value="<%= filters.q %>">
+                        </label>
+                        <label><span class="sr-only">Browsing mode</span><select name="mode">
+                            <% for (const [value, label] of Object.entries({ all: 'All modes', regular: 'Regular tabs', private: 'Private tabs', unknown: 'Unknown mode' })) { %>
+                                <option value="<%= value %>" <%= filters.mode === value ? 'selected' : '' %>><%= label %></option>
+                            <% } %>
+                        </select></label>
+                        <label><span class="sr-only">Recorded activity</span><select name="activity">
+                            <% for (const [value, label] of Object.entries({ all: 'All activity', chunks: 'Has activity chunks', videos: 'Has watched videos' })) { %>
+                                <option value="<%= value %>" <%= filters.activity === value ? 'selected' : '' %>><%= label %></option>
+                            <% } %>
+                        </select></label>
+                        <button class="button button-primary">Filter</button>
+                    </form>
+                    <% if (!visits.length) { %>
+                        <p class="empty"><%= filters.q || filters.mode !== 'all' || filters.activity !== 'all' ? 'No visits match these filters.' : 'No visits recorded for this device.' %></p>
+                    <% } else { const query = new URLSearchParams(filters).toString(); %>
+                        <div class="history-head" aria-hidden="true"><div><span>Page</span><span>Visited (UTC)</span><span>Activity</span></div></div>
+                        <% visits.forEach(visit => {
+                            const timestamp = formatTimestamp(visit.visitedAt);
+                            const visitLink = '/users/' + encodeURIComponent(selectedUserId) + '/visits/' + encodeURIComponent(visit.id);
+                        %>
+                            <div class="visit-entry">
+                                <a class="visit-row" href="<%= visitLink %>?<%= query %>">
+                                    <div class="visit-page">
+                                        <span class="favicon" aria-hidden="true"><% if (visit.icon) { %><img src="<%= visit.icon %>" alt="" loading="lazy" referrerpolicy="no-referrer"><% } else { %>↗<% } %></span>
+                                        <span class="visit-copy"><strong><%= visit.title || '(Untitled page)' %></strong><small><%= visit.url %></small></span>
+                                    </div>
+                                    <div class="visit-date"><span><%= timestamp.slice(0, 10) %></span><small><%= timestamp.slice(11, 19) %><% if (visit.viewport) { %> · <%= visit.viewport.width %>×<%= visit.viewport.height %><% } %></small></div>
+                                    <div class="badges">
+                                        <span class="badge mode-<%= visit.mode %>"><%= visit.mode %></span>
+                                        <% if (visit.replayLastChunk) { %><span class="badge badge-chunk" title="Latest chunk: <%= visit.replayLastChunk %>">Replay</span><% } %>
+                                        <% if (visit.videoStats.count) { %><span class="badge badge-video">▷ <%= visit.videoStats.count %> · <%= formatSeconds(visit.videoStats.totalSeconds) %></span><% } %>
+                                    </div>
+                                </a>
+                                <a class="download-link" href="<%= visitLink %>/download" download
+                                    title="Download visit data (JSON)" aria-label="Download visit data for <%= visit.title || visit.url || visit.id %>"><span class="download-icon" aria-hidden="true">↓</span></a>
+                            </div>
+                        <% }); %>
+                    <% } %>
+                </section>
+            <% } else { %>
+                <header class="page-header"><div><h1>Visit history</h1><p>Recorded pages and video activity appear here once a device has connected.</p></div></header>
+            <% } %>
+        </div>
+    </main>
+</div>
+</body>
+</html>
